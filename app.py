@@ -522,12 +522,23 @@ else:
         df_global = cargar_ruta_disco()
         if df_global is not None and not df_global.empty:
             df_unidades = df_global[["Placa", "Conductor"]].drop_duplicates()
-            opciones_unidades = [f"{row['Placa']} - {row['Conductor']}" for _, row in df_unidades.iterrows()]
+            opcion_todas = "🌐 TODAS LAS RUTAS (Consolidado General de Flota)"
+            opciones_unidades = [opcion_todas] + [
+                f"{row['Placa']} - {row['Conductor']}" for _, row in df_unidades.iterrows()
+            ]
             
-            sel_unidad_dash = st.selectbox("Seleccionar Vehículo a Monitorear:", opciones_unidades)
-            placa_dash = sel_unidad_dash.split(" - ")[0]
+            sel_unidad_dash = st.selectbox("Seleccionar Vista o Vehículo a Monitorear:", opciones_unidades)
             
-            df_dash = df_global[df_global["Placa"] == placa_dash]
+            # Filtrar según selección (Consolidado General vs Unidad Específica)
+            if sel_unidad_dash == opcion_todas:
+                df_dash = df_global.copy()
+                titulo_avance = "Avance Global de Flota"
+            else:
+                placa_dash, cond_dash = sel_unidad_dash.split(" - ", 1)
+                df_dash = df_global[
+                    (df_global["Placa"] == placa_dash) & (df_global["Conductor"] == cond_dash)
+                ].copy()
+                titulo_avance = f"Avance de Ruta ({placa_dash})"
             
             total_pedidos = len(df_dash)
             cant_en = (df_dash["Estado"] == "EN").sum()
@@ -543,7 +554,7 @@ else:
             pct_fh = round((cant_fh / total_pedidos) * 100, 1) if total_pedidos > 0 else 0
             pct_ce = round((cant_ce / total_pedidos) * 100, 1) if total_pedidos > 0 else 0
 
-            st.markdown(f"### Avance Total de Ruta: **{porcentaje_avance}% Completado** ({cant_gestionados} de {total_pedidos})")
+            st.markdown(f"### {titulo_avance}: **{porcentaje_avance}% Completado** ({cant_gestionados} de {total_pedidos})")
             st.progress(porcentaje_avance / 100)
             
             st.divider()
@@ -558,9 +569,51 @@ else:
             with m4:
                 st.markdown(f"""<div class="metric-box"><div style="color:#7f8c8d;" class="metric-value">{cant_ce}</div><div style="font-size:12px;"><b>CERRADOS (CE)</b><br>{pct_ce}%</div></div>""", unsafe_allow_html=True)
 
+            # Tabla resumen comparativa por vehículo cuando se ve el Consolidado General
+            if sel_unidad_dash == opcion_todas:
+                st.divider()
+                st.markdown("### 🚚 Avance por Vehículo / Conductor:")
+                resumen_rutas = []
+                for (placa, conductor), grupo in df_global.groupby(["Placa", "Conductor"], sort=False):
+                    tot = len(grupo)
+                    en = (grupo["Estado"] == "EN").sum()
+                    er = (grupo["Estado"] == "ER").sum()
+                    fh = (grupo["Estado"] == "FH").sum()
+                    ce = (grupo["Estado"] == "CE").sum()
+                    gest = en + fh + ce
+                    pct = f"{int((gest / tot) * 100)}%" if tot > 0 else "0%"
+                    resumen_rutas.append({
+                        "Placa": placa,
+                        "Conductor": conductor,
+                        "Total": tot,
+                        "EN": en,
+                        "ER": er,
+                        "FH": fh,
+                        "CE": ce,
+                        "% Avance": pct
+                    })
+                st.dataframe(pd.DataFrame(resumen_rutas), use_container_width=True, hide_index=True)
+
             st.divider()
-            st.markdown("### 📋 Detalle Consolidado de la Ruta:")
-            st.dataframe(df_dash[["Cliente", "Distrito", "Guia", "Estado", "Hora_Llegada", "Hora_Entrega", "Observaciones"]], use_container_width=True)
+            st.markdown("### 📋 Detalle Consolidado de Guías:")
+            
+            busqueda = st.text_input("🔍 Buscar guía, cliente o distrito:", placeholder="Ej: 50594, Clínica, Surco...")
+            if busqueda.strip():
+                q = busqueda.strip().lower()
+                mask = (
+                    df_dash["Guia"].str.lower().str.contains(q, na=False) |
+                    df_dash["Cliente"].str.lower().str.contains(q, na=False) |
+                    df_dash["Distrito"].str.lower().str.contains(q, na=False)
+                )
+                df_mostrar = df_dash[mask]
+            else:
+                df_mostrar = df_dash
+
+            columnas_detalle = ["Placa", "Conductor", "Cliente", "Distrito", "Guia", "Estado", "Hora_Llegada", "Hora_Entrega", "Observaciones"]
+            if sel_unidad_dash != opcion_todas:
+                columnas_detalle = ["Cliente", "Distrito", "Guia", "Estado", "Hora_Llegada", "Hora_Entrega", "Observaciones"]
+
+            st.dataframe(df_mostrar[columnas_detalle], use_container_width=True, hide_index=True)
             
         else:
             st.warning("⚠️ No hay datos cargados actualmente.")
